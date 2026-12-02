@@ -872,6 +872,7 @@ td.id-num{font-family:monospace;font-size:12px;}
       <div class="fg2"><label>الرقم الوظيفي *</label><input id="ex-empid" placeholder="EMP-001" oninput="lookupExclEmployee(this.value)"/></div>
       <div class="fg2"><label>الاسم الكامل *</label><input id="ex-name" placeholder="اسم الموظف"/></div>
       <div class="fg2"><label>الإدارة</label><input id="ex-dept" placeholder="اكتب اسم الإدارة"/></div>
+      <div class="fg2"><label>تاريخ المباشرة</label><input id="ex-startdate" placeholder="dd/mm/yyyy" maxlength="10" oninput="fmtExclDate(this)" style="background:var(--bg2);"/></div>
       <div class="fg2"><label>القسم</label>
         <select id="ex-section">
           <option value="">-- اختر القسم --</option>
@@ -880,7 +881,7 @@ td.id-num{font-family:monospace;font-size:12px;}
           <option value="مراكز النقد">مراكز النقد</option>
         </select>
       </div>
-      <div class="fg2"><label>آخر يوم عمل *</label><input type="date" id="ex-lastday"/></div>
+      <div class="fg2"><label>آخر يوم عمل *</label><input id="ex-lastday" placeholder="dd/mm/yyyy" maxlength="10" oninput="fmtExclDate(this)"/></div>
       <div class="fg2"><label>سبب الانهاء *</label>
         <select id="ex-reason">
           <option value="">-- اختر السبب --</option>
@@ -897,20 +898,7 @@ td.id-num{font-family:monospace;font-size:12px;}
           <option value="عدم رغبة العميل">عدم رغبة العميل</option>
         </select>
       </div>
-      <div class="fg2 full"><label>المرحلة الحالية *</label>
-        <select id="ex-stage">
-          <option value="1">🏢 الإدارة المعنية</option>
-          <option value="2">🛡️ إدارة السلاح</option>
-          <option value="3">📦 المستودع</option>
-          <option value="4">🔧 الحركة والصيانة</option>
-          <option value="5">💻 تقنية المعلومات</option>
-          <option value="6">🏥 التامين الطبي</option>
-          <option value="7">👥 الموارد البشرية</option>
-          <option value="8">💰 الإدارة المالية</option>
-          <option value="9">✅ المستحقات</option>
-        </select>
-      </div>
-      <div class="fg2 full"><label>ملاحظات</label><input id="ex-notes" placeholder="أي ملاحظات إضافية..."/></div>
+
     </div>
     <div class="modal-footer">
       <button class="btn btn-outline" onclick="closeExclModal()">إلغاء</button>
@@ -2420,13 +2408,23 @@ function openExclEdit(id) {
 
 
 // Auto-fill exclusion modal from employees table
+function fmtExclDate(el) {
+  var v = el.value.replace(/[^0-9]/g,'');
+  if (v.length >= 3) v = v.slice(0,2) + '/' + v.slice(2);
+  if (v.length >= 6) v = v.slice(0,5) + '/' + v.slice(5,9);
+  el.value = v;
+}
 function lookupExclEmployee(val) {
   if (!val || val.length < 2) return;
   var emp = employees.find(function(e){ return e.empId === val.trim(); });
   if (emp) {
     document.getElementById('ex-name').value = emp.name || '';
-    var deptSel = document.getElementById('ex-dept');
-    if (deptSel) deptSel.value = emp.dept || '';
+    document.getElementById('ex-dept').value = emp.dept || '';
+    // Format start date as dd/mm/yyyy
+    if (emp.date) {
+      var parts = emp.date.split('-');
+      if (parts.length === 3) document.getElementById('ex-startdate').value = parts[2]+'/'+parts[1]+'/'+parts[0];
+    }
     showToast('✅ تم جلب بيانات الموظف');
   }
 }
@@ -2498,7 +2496,13 @@ function closeExclModal() { document.getElementById('exclModalBg').classList.rem
 async function saveExcl() {
   var empId   = document.getElementById('ex-empid').value.trim();
   var name    = document.getElementById('ex-name').value.trim();
-  var lastDay = document.getElementById('ex-lastday').value;
+  var lastDayRaw = document.getElementById('ex-lastday').value.trim();
+  var lastDay = '';
+  if (lastDayRaw) {
+    var lp = lastDayRaw.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+    if (lp) lastDay = lp[3]+'-'+lp[2].padStart(2,'0')+'-'+lp[1].padStart(2,'0');
+    else lastDay = lastDayRaw;
+  }
   var reason  = document.getElementById('ex-reason').value;
   var notes   = document.getElementById('ex-notes').value.trim();
   var stage   = parseInt(document.getElementById('ex-stage').value)||1;
