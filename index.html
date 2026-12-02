@@ -603,6 +603,13 @@ td.id-num{font-family:monospace;font-size:12px;}
       <button class="btn btn-danger btn-sm" onclick="bulkDeleteExcl()">🗑️ حذف المحدد</button>
       <button class="btn btn-outline btn-sm" onclick="clearExclSelection()">✕</button>
     </div>
+    <!-- Progress bar for bulk stage update -->
+    <div id="exclProgressWrap" style="display:none;align-items:center;gap:12px;background:rgba(255,255,255,0.9);border:1.5px solid #93c5fd;border-radius:12px;padding:12px 16px;margin-bottom:12px;box-shadow:0 2px 10px rgba(37,99,235,0.1);">
+      <span id="exclProgressTxt" style="font-size:13px;font-weight:700;color:#2563eb;white-space:nowrap;">جاري التحديث...</span>
+      <div style="flex:1;background:#dbeafe;border-radius:99px;height:12px;overflow:hidden;">
+        <div id="exclProgressBar" style="height:100%;width:0%;background:linear-gradient(90deg,#3b82f6,#8b5cf6);border-radius:99px;transition:width 0.2s;"></div>
+      </div>
+    </div>
     <div class="table-wrapper">
       <div class="table-scroll">
         <table>
@@ -2424,19 +2431,45 @@ function fmtExclDate(el) {
   if (v.length >= 6) v = v.slice(0,5) + '/' + v.slice(5,9);
   el.value = v;
 }
+var _exclLookupTimer = null;
 function lookupExclEmployee(val) {
-  if (!val || val.length < 2) return;
-  var emp = employees.find(function(e){ return e.empId === val.trim(); });
+  clearTimeout(_exclLookupTimer);
+  var v = (val||'').trim();
+  if (!v || v.length < 2) return;
+  // First try in-memory employees array
+  var emp = employees.find(function(e){ return e.empId === v; });
   if (emp) {
-    document.getElementById('ex-name').value = emp.name || '';
-    document.getElementById('ex-dept').value = emp.dept || '';
-    // Format start date as dd/mm/yyyy
-    if (emp.date) {
-      var parts = emp.date.split('-');
-      if (parts.length === 3) document.getElementById('ex-startdate').value = parts[2]+'/'+parts[1]+'/'+parts[0];
-    }
-    showToast('✅ تم جلب بيانات الموظف');
+    _fillExclFromEmp(emp.name||'', emp.dept||'', emp.date||'');
+    return;
   }
+  // Fallback: fetch directly from Supabase
+  _exclLookupTimer = setTimeout(async function(){
+    try {
+      var r = await fetch(EMP_API+'?emp_id=eq.'+encodeURIComponent(v)+'&select=name,dept,date&limit=1', {headers:H});
+      var data = await r.json();
+      if (Array.isArray(data) && data.length) {
+        _fillExclFromEmp(data[0].name||'', data[0].dept||'', data[0].date||'');
+      }
+    } catch(e){}
+  }, 400);
+}
+function _fillExclFromEmp(name, dept, date) {
+  document.getElementById('ex-name').value = name;
+  // Set dept select
+  var deptEl = document.getElementById('ex-dept');
+  if (deptEl) {
+    var found = false;
+    for (var i=0;i<deptEl.options.length;i++){
+      if (deptEl.options[i].value === dept){ deptEl.selectedIndex=i; found=true; break; }
+    }
+    if (!found) deptEl.value = dept;
+  }
+  // Format start date dd/mm/yyyy
+  if (date) {
+    var parts = date.split('-');
+    if (parts.length === 3) document.getElementById('ex-startdate').value = parts[2]+'/'+parts[1]+'/'+parts[0];
+  }
+  showToast('✅ تم جلب بيانات الموظف');
 }
 
 // Sync/update employees from Excel (upsert)
@@ -2802,33 +2835,50 @@ async function bulkChangeExclStage() {
   var stage = parseInt(document.getElementById('exclBulkStage').value)||1;
   var stageInfo = EXCL_STAGES[stage-1];
   if(!confirm('تغيير مرحلة '+exclSelected.size+' سجل إلى "'+stageInfo.label+'"؟')) return;
-  showLoading(true);
   var now3 = new Date().toISOString();
   var ids = Array.from(exclSelected);
-  var promises = ids.map(function(id){
+  var total = ids.length;
+  var done = 0;
+
+  // Show progress bar
+  var progWrap = document.getElementById('exclProgressWrap');
+  var progBar  = document.getElementById('exclProgressBar');
+  var progTxt  = document.getElementById('exclProgressTxt');
+  if(progWrap){ progWrap.style.display='flex'; }
+  function setProgress(n){
+    var pct = Math.round((n/total)*100);
+    if(progBar)  progBar.style.width = pct+'%';
+    if(progTxt)  progTxt.textContent = 'جاري التحديث... '+pct+'% ('+n+' من '+total+')';
+  }
+  setProgress(0);
+
+  for(var i=0;i<ids.length;i++){
+    var id = ids[i];
     var ex = exclusions.find(function(x){ return x.id===id; });
-    if(!ex) return Promise.resolve();
-    // Update stage history
-    var hist = [];
-    try { hist = JSON.parse(ex.stage_history||'[]'); } catch(e){}
-    if(hist.length) {
-      var last = hist[hist.length-1];
-      if(!last.ended_at) {
-        var days = Math.floor((Date.now()-new Date(last.started_at).getTime())/(1000*60*60*24));
-        last.ended_at = now3; last.days = days;
+    if(ex){
+      var hist = [];
+      try { hist = JSON.parse(ex.stage_history||'[]'); } catch(e){}
+      if(hist.length){
+        var last = hist[hist.length-1];
+        if(!last.ended_at){
+          var days = Math.floor((Date.now()-new Date(last.started_at).getTime())/(1000*60*60*24));
+          last.ended_at = now3; last.days = days;
+        }
       }
+      hist.push({stage:stage, label:stageInfo.label, started_at:now3, ended_at:null, days:null});
+      await fetch(EXCL_API+'?id=eq.'+id, {
+        method:'PATCH', headers:H,
+        body:JSON.stringify({stage:stage, stage_updated_at:now3, stage_history:JSON.stringify(hist)})
+      });
     }
-    hist.push({stage:stage, label:stageInfo.label, started_at:now3, ended_at:null, days:null});
-    return fetch(EXCL_API+'?id=eq.'+id, {
-      method:'PATCH', headers:H,
-      body:JSON.stringify({stage:stage, stage_updated_at:now3, stage_history:JSON.stringify(hist)})
-    });
-  });
-  await Promise.all(promises);
+    done++;
+    setProgress(done);
+  }
+
   await logAction('تغيير مرحلة جماعي', 'تغيير '+ids.length+' استبعاد إلى مرحلة '+stageInfo.label);
   clearExclSelection();
   await loadExcl();
-  showLoading(false);
+  if(progWrap){ progWrap.style.display='none'; }
   showToast('✅ تم تغيير المرحلة لـ '+ids.length+' سجل');
 }
 
