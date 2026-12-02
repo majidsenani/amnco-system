@@ -581,6 +581,7 @@ td.id-num{font-family:monospace;font-size:12px;}
       <button class="btn btn-outline btn-sm" onclick="exportExclExcel()">📥 سحب Excel</button>
       <button class="btn btn-outline btn-sm" onclick="downloadExclTemplate()">📄 قالب</button>
       <label class="btn btn-success btn-sm">📤 رفع Excel<input type="file" accept=".xlsx,.xls" style="display:none" onchange="importExclExcel(event)"/></label>
+      <label class="btn btn-sm" style="background:linear-gradient(135deg,#0369a1,#0284c7);color:#fff;cursor:pointer;" title="رفع Excel من نظامكم لتحديث بيانات الموظفين">🔄 تحديث الموظفين<input type="file" accept=".xlsx,.xls" style="display:none" onchange="syncEmployeesFromExcel(event)"/></label>
       <button class="btn btn-danger btn-sm" id="addExclBtn" onclick="openExclModal()">➕ إضافة استبعاد</button>
     </div>
     <!-- Excl Select Bar -->
@@ -612,15 +613,9 @@ td.id-num{font-family:monospace;font-size:12px;}
               <th>الرقم الوظيفي</th>
               <th>الاسم</th>
               <th>الإدارة</th>
-              <th>القسم</th>
+              <th>تاريخ المباشرة</th>
               <th>آخر يوم عمل</th>
               <th>سبب الانهاء</th>
-              <th>المرحلة الحالية</th>
-              <th>مسار الإجراءات</th>
-              <th>مدة المرحلة</th>
-              
-              <th>تاريخ الإدخال</th>
-              <th>إجراءات</th>
             </tr>
           </thead>
           <tbody id="exclBody"></tbody>
@@ -874,9 +869,9 @@ td.id-num{font-family:monospace;font-size:12px;}
       <button class="modal-close" onclick="closeExclModal()">✕</button>
     </div>
     <div class="form-grid">
-      <div class="fg2"><label>الرقم الوظيفي *</label><input id="ex-empid" placeholder="EMP-001"/></div>
+      <div class="fg2"><label>الرقم الوظيفي *</label><input id="ex-empid" placeholder="EMP-001" oninput="lookupExclEmployee(this.value)"/></div>
       <div class="fg2"><label>الاسم الكامل *</label><input id="ex-name" placeholder="اسم الموظف"/></div>
-      <div class="fg2"><label>الإدارة</label><select id="ex-dept"><option value="">-- اختر الإدارة --</option></select></div>
+      <div class="fg2"><label>الإدارة</label><input id="ex-dept" placeholder="اكتب اسم الإدارة"/></div>
       <div class="fg2"><label>القسم</label>
         <select id="ex-section">
           <option value="">-- اختر القسم --</option>
@@ -899,6 +894,7 @@ td.id-num{font-family:monospace;font-size:12px;}
           <option value="عدم تجديد العقد">عدم تجديد العقد</option>
           <option value="انهاء على الماده 80">انهاء على الماده 80</option>
           <option value="الوفاة">الوفاة</option>
+          <option value="عدم رغبة العميل">عدم رغبة العميل</option>
         </select>
       </div>
       <div class="fg2 full"><label>المرحلة الحالية *</label>
@@ -2356,7 +2352,7 @@ function applyExclFilters() {
 function renderExcl() {
   var tbody = document.getElementById('exclBody');
   if (!exclFiltered.length) {
-    tbody.innerHTML = '<tr><td colspan="13"><div class="empty">لا توجد سجلات استبعاد</div></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="8"><div class="empty">لا توجد سجلات استبعاد</div></td></tr>';
     document.getElementById('exclPageInfo').textContent = '0 سجل';
     document.getElementById('exclPageBtns').innerHTML = '';
     return;
@@ -2367,40 +2363,19 @@ function renderExcl() {
 
   tbody.innerHTML = page.map(function(e, i){
     var lastDay = e.last_day ? e.last_day.split('-').reverse().join('/') : '—';
-    var createdAt = e.created_at ? new Date(e.created_at).toLocaleString('ar-SA',{calendar:'gregory',numberingSystem:'latn'}) : '—';
     var delBtn = isAdm ? '<button class="icon-btn delete" onclick="deleteExcl('+e.id+')" title="حذف">&#128465;</button>' : '';
-    // Stage logic
-    var stageNum = e.stage || 1;
-    var stageInfo = EXCL_STAGES[stageNum-1] || EXCL_STAGES[0];
-    var stageUpdated = e.stage_updated_at ? new Date(e.stage_updated_at) : new Date(e.created_at||Date.now());
-    var daysDiff = Math.floor((Date.now() - stageUpdated.getTime()) / (1000*60*60*24));
-    var daysLabel = daysDiff === 0 ? 'اليوم' : daysDiff === 1 ? 'يوم واحد' : daysDiff + ' يوم';
-    var daysColor = daysDiff > 7 ? '#dc2626' : daysDiff > 3 ? '#d97706' : '#059669';
-    // Stage progress bar
-    var pips = EXCL_STAGES.map(function(s){
-      var cls = s.id < stageNum ? 'done' : s.id === stageNum ? 'current' : '';
-      return '<div class="stage-pip ' + cls + '" title="' + s.label + '"></div>';
-    }).join('');
+    // Lookup start date from employees array
+    var empMatch = employees.find(function(x){ return x.empId === e.emp_id; });
+    var startDate = empMatch && empMatch.date ? empMatch.date.split('-').reverse().join('/') : '—';
     return '<tr data-excl-id="'+e.id+'">' +
       '<td><input type="checkbox" class="cb excl-cb" data-id="'+e.id+'" onchange="toggleExclSelect('+e.id+',this)" onclick="event.stopPropagation()"/></td>' +
       '<td class="num">' + (start+i+1) + '</td>' +
       '<td class="emp-id">' + (e.emp_id||'—') + '</td>' +
       '<td class="name">' + (e.name||'—') + '</td>' +
       '<td style="font-size:12px;">' + (e.dept||'—') + '</td>' +
-      '<td style="font-size:12px;color:var(--sub);">' + (e.section||'—') + '</td>' +
+      '<td style="font-size:12px;">' + startDate + '</td>' +
       '<td>' + lastDay + '</td>' +
       '<td><span class="reason-badge">' + (e.reason||'—') + '</span></td>' +
-      '<td><span class="stage-label" style="background:'+stageInfo.color+'22;color:'+stageInfo.color+';border:1px solid '+stageInfo.color+'44;">' + stageInfo.icon + ' ' + stageInfo.label + '</span>' +
-        '<div style="font-size:10px;font-weight:700;color:'+daysColor+';margin-top:3px;">⏱ في هذه المرحلة: ' + daysLabel + '</div></td>' +
-      '<td style="min-width:160px;">' +
-        '<div class="stage-bar">' + pips + '</div>' +
-        buildStageTimeline(e.stage_history) +
-      '</td>' +
-      '<td style="font-size:11px;color:var(--sub);">' + createdAt + '</td>' +
-      '<td><div class="actions">' +
-        '<button class="icon-btn edit" onclick="openExclEdit('+e.id+')" title="تعديل">&#9998;</button>' +
-        delBtn +
-      '</div></td>' +
     '</tr>';
   }).join('');
 
@@ -2441,6 +2416,81 @@ function openExclEdit(id) {
   document.getElementById('ex-notes').value   = ex.notes || '';
   document.getElementById('exclModalTitle').textContent = '✏️ تعديل استبعاد';
   document.getElementById('exclModalBg').classList.add('show');
+}
+
+
+// Auto-fill exclusion modal from employees table
+function lookupExclEmployee(val) {
+  if (!val || val.length < 2) return;
+  var emp = employees.find(function(e){ return e.empId === val.trim(); });
+  if (emp) {
+    document.getElementById('ex-name').value = emp.name || '';
+    var deptSel = document.getElementById('ex-dept');
+    if (deptSel) deptSel.value = emp.dept || '';
+    showToast('✅ تم جلب بيانات الموظف');
+  }
+}
+
+// Sync/update employees from Excel (upsert)
+async function syncEmployeesFromExcel(event) {
+  var file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  showLoading(true);
+  var reader = new FileReader();
+  reader.onload = async function(e2) {
+    try {
+      var wb = XLSX.read(e2.target.result, {type:'array'});
+      var ws = wb.Sheets[wb.SheetNames[0]];
+      var rows = XLSX.utils.sheet_to_json(ws, {defval:''});
+      if (!rows.length) { showLoading(false); showToast('الملف فارغ'); return; }
+      var added=0, updated=0, errors=0;
+      for (var i=0; i<rows.length; i++) {
+        var row = rows[i];
+        var empId = String(row['الرقم الوظيفي']||row['رقم الموظف']||'').trim();
+        var name  = String(row['الاسم']||row['الاسم الرباعي']||row['اسم الموظف']||'').trim();
+        if (!empId || !name) continue;
+        // Parse date
+        var dateStr = '';
+        var dv = row['تاريخ المباشرة']||row['تاريخ الالتحاق']||'';
+        if (dv) {
+          if (typeof dv === 'number') {
+            var d = new Date(Math.round((dv - 25569)*86400*1000)); dateStr = d.toISOString().split('T')[0];
+          } else {
+            var parts = String(dv).match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
+            if (parts) dateStr = (parts[3].length===2?'20'+parts[3]:parts[3])+'-'+parts[2].padStart(2,'0')+'-'+parts[1].padStart(2,'0');
+            else dateStr = String(dv).split('T')[0]||'';
+          }
+        }
+        var payload = {
+          emp_id: empId, name: name,
+          id_num: String(row['رقم الهوية']||''),
+          dept: row['الإدارة']||row['الادارة']||'',
+          dept_section: row['القسم']||'',
+          project: row['المشروع']||'',
+          date: dateStr,
+          status: row['الحالة']||'active'
+        };
+        // Check if employee exists
+        var exists = employees.find(function(x){ return x.empId === empId; });
+        try {
+          if (exists) {
+            await fetch(EMP_API+'?emp_id=eq.'+encodeURIComponent(empId), {method:'PATCH', headers:H, body:JSON.stringify(payload)});
+            updated++;
+          } else {
+            await fetch(EMP_API, {method:'POST', headers:H, body:JSON.stringify(payload)});
+            added++;
+          }
+        } catch(err) { errors++; }
+      }
+      await loadEmployees();
+      showLoading(false);
+      showToast('✅ تم: إضافة '+added+' | تحديث '+updated+(errors?' | أخطاء '+errors:''));
+    } catch(err) {
+      showLoading(false); showToast('❌ خطأ في قراءة الملف');
+    }
+  };
+  reader.readAsArrayBuffer(file);
 }
 
 function closeExclModal() { document.getElementById('exclModalBg').classList.remove('show'); }
@@ -2496,10 +2546,10 @@ async function deleteExcl(id) {
 }
 
 function downloadExclTemplate() {
-  var headers = [{'الرقم الوظيفي':'','الاسم':'','الإدارة':'','القسم':'','آخر يوم عمل':'','سبب الانهاء':'','ملاحظات':''}];
+  var headers = [{'الرقم الوظيفي':'','الاسم':'','الإدارة':'','تاريخ المباشرة':'','آخر يوم عمل':'','سبب الانهاء':''}];
   var ws = XLSX.utils.json_to_sheet(headers);
-  ws['!cols'] = [{wch:14},{wch:28},{wch:20},{wch:18},{wch:16},{wch:30},{wch:30}];
-  XLSX.utils.sheet_add_aoa(ws,[['','','اسم الإدارة','الصرف الالي / النقل المؤتمن / مراكز النقد','DD/MM/YYYY','استقالة فورية / ...','']],{origin:'A2'});
+  ws['!cols'] = [{wch:14},{wch:28},{wch:20},{wch:16},{wch:16},{wch:30}];
+  XLSX.utils.sheet_add_aoa(ws,[['','','اسم الإدارة','DD/MM/YYYY','DD/MM/YYYY','استقالة فورية / ...']],{origin:'A2'});
   var wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb,ws,'قالب الاستبعادات');
   var wbout=XLSX.write(wb,{bookType:'xlsx',type:'array'});
   var blob=new Blob([wbout],{type:'application/octet-stream'});
@@ -2541,20 +2591,20 @@ function importExclExcel(ev) {
 
 function exportExclExcel() {
   var rows = exclFiltered.map(function(e, i){
+    var empMatch = employees.find(function(x){ return x.empId === e.emp_id; });
+    var startDate = empMatch && empMatch.date ? empMatch.date.split('-').reverse().join('/') : '';
     return {
       'م': i+1,
       'الرقم الوظيفي': e.emp_id||'',
       'الاسم': e.name||'',
       'الإدارة': e.dept||'',
-      'القسم': e.section||'',
+      'تاريخ المباشرة': startDate,
       'آخر يوم عمل': e.last_day ? e.last_day.split('-').reverse().join('/') : '',
-      'سبب الانهاء': e.reason||'',
-      'ملاحظات': e.notes||'',
-      'تاريخ الإدخال': e.created_at ? new Date(e.created_at).toLocaleString('ar-SA',{calendar:'gregory',numberingSystem:'latn'}) : ''
+      'سبب الانهاء': e.reason||''
     };
   });
   var ws = XLSX.utils.json_to_sheet(rows);
-  ws['!cols'] = [{wch:5},{wch:14},{wch:28},{wch:16},{wch:28},{wch:30},{wch:20}];
+  ws['!cols'] = [{wch:5},{wch:14},{wch:28},{wch:20},{wch:16},{wch:16},{wch:28}];
   var wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'الاستبعادات');
   var wbout = XLSX.write(wb, {bookType:'xlsx', type:'array'});
