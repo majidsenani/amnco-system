@@ -2381,10 +2381,10 @@ function renderExcl() {
 
 function openExclModal() {
   editingExclId = null;
-  ['ex-empid','ex-name','ex-notes'].forEach(function(id){ document.getElementById(id).value=''; });
-  document.getElementById('ex-lastday').value = '';
+  ['ex-empid','ex-name','ex-dept','ex-startdate','ex-lastday'].forEach(function(id){
+    var el = document.getElementById(id); if(el) el.value='';
+  });
   document.getElementById('ex-reason').value = '';
-  document.getElementById('ex-stage').value = 1;
   var exSEl = document.getElementById('ex-section'); if(exSEl) exSEl.value = '';
   document.getElementById('exclModalTitle').textContent = '➕ إضافة استبعاد';
   document.getElementById('exclModalBg').classList.add('show');
@@ -2400,8 +2400,18 @@ function openExclEdit(id) {
   document.getElementById('ex-reason').value  = ex.reason || '';
   var exDeptEl = document.getElementById('ex-dept'); if(exDeptEl) exDeptEl.value = ex.dept || '';
   var exSectEl = document.getElementById('ex-section'); if(exSectEl) exSectEl.value = ex.section || '';
-  document.getElementById('ex-stage').value   = ex.stage || 1;
-  document.getElementById('ex-notes').value   = ex.notes || '';
+  // Format start date for display
+  var sdEl = document.getElementById('ex-startdate');
+  if (sdEl) {
+    var empM = employees.find(function(x){ return x.empId === ex.emp_id; });
+    if (empM && empM.date) { var sp=empM.date.split('-'); sdEl.value=sp[2]+'/'+sp[1]+'/'+sp[0]; }
+    else sdEl.value = '';
+  }
+  // Format last day for display
+  if (ex.last_day) {
+    var lp = ex.last_day.split('-');
+    if (lp.length===3) document.getElementById('ex-lastday').value = lp[2]+'/'+lp[1]+'/'+lp[0];
+  }
   document.getElementById('exclModalTitle').textContent = '✏️ تعديل استبعاد';
   document.getElementById('exclModalBg').classList.add('show');
 }
@@ -2504,8 +2514,7 @@ async function saveExcl() {
     else lastDay = lastDayRaw;
   }
   var reason  = document.getElementById('ex-reason').value;
-  var notes   = document.getElementById('ex-notes').value.trim();
-  var stage   = parseInt(document.getElementById('ex-stage').value)||1;
+  var notes = ''; var stage = 1;
 
   if (!empId)   { showToast('❌ يرجى إدخال الرقم الوظيفي'); document.getElementById('ex-empid').focus(); return; }
   if (!name)    { showToast('❌ يرجى إدخال الاسم'); document.getElementById('ex-name').focus(); return; }
