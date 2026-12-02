@@ -616,6 +616,7 @@ td.id-num{font-family:monospace;font-size:12px;}
               <th>تاريخ المباشرة</th>
               <th>آخر يوم عمل</th>
               <th>سبب الانهاء</th>
+              <th>إجراءات</th>
             </tr>
           </thead>
           <tbody id="exclBody"></tbody>
@@ -872,7 +873,7 @@ td.id-num{font-family:monospace;font-size:12px;}
       <div class="fg2"><label>الرقم الوظيفي *</label><input id="ex-empid" placeholder="EMP-001" oninput="lookupExclEmployee(this.value)"/></div>
       <div class="fg2"><label>الاسم الكامل *</label><input id="ex-name" placeholder="اسم الموظف"/></div>
       <div class="fg2"><label>الإدارة</label><input id="ex-dept" placeholder="اكتب اسم الإدارة"/></div>
-      <div class="fg2"><label>تاريخ المباشرة</label><input id="ex-startdate" placeholder="dd/mm/yyyy" maxlength="10" oninput="fmtExclDate(this)" style="background:var(--bg2);"/></div>
+      <div class="fg2"><label>تاريخ المباشرة</label><input type="date" id="ex-startdate" style="background:var(--bg2);"/></div>
       <div class="fg2"><label>القسم</label>
         <select id="ex-section">
           <option value="">-- اختر القسم --</option>
@@ -881,7 +882,7 @@ td.id-num{font-family:monospace;font-size:12px;}
           <option value="مراكز النقد">مراكز النقد</option>
         </select>
       </div>
-      <div class="fg2"><label>آخر يوم عمل *</label><input id="ex-lastday" placeholder="dd/mm/yyyy" maxlength="10" oninput="fmtExclDate(this)"/></div>
+      <div class="fg2"><label>آخر يوم عمل *</label><input type="date" id="ex-lastday"/></div>
       <div class="fg2"><label>سبب الانهاء *</label>
         <select id="ex-reason">
           <option value="">-- اختر السبب --</option>
@@ -2340,7 +2341,7 @@ function applyExclFilters() {
 function renderExcl() {
   var tbody = document.getElementById('exclBody');
   if (!exclFiltered.length) {
-    tbody.innerHTML = '<tr><td colspan="8"><div class="empty">لا توجد سجلات استبعاد</div></td></tr>';
+    tbody.innerHTML = '<tr><td colspan="9"><div class="empty">لا توجد سجلات استبعاد</div></td></tr>';
     document.getElementById('exclPageInfo').textContent = '0 سجل';
     document.getElementById('exclPageBtns').innerHTML = '';
     return;
@@ -2364,6 +2365,10 @@ function renderExcl() {
       '<td style="font-size:12px;">' + startDate + '</td>' +
       '<td>' + lastDay + '</td>' +
       '<td><span class="reason-badge">' + (e.reason||'—') + '</span></td>' +
+      '<td><div class="actions">' +
+        '<button class="icon-btn edit" onclick="openExclEdit('+e.id+')" title="تعديل">&#9998;</button>' +
+        delBtn +
+      '</div></td>' +
     '</tr>';
   }).join('');
 
@@ -2403,15 +2408,14 @@ function openExclEdit(id) {
   // Format start date for display
   var sdEl = document.getElementById('ex-startdate');
   if (sdEl) {
+    // Try HR list first, then main employees
+    var hrList = JSON.parse(localStorage.getItem('hrEmployeeList')||'[]');
+    var hrMatch = hrList.find(function(x){ return x.emp_id === ex.emp_id; });
     var empM = employees.find(function(x){ return x.empId === ex.emp_id; });
-    if (empM && empM.date) { var sp=empM.date.split('-'); sdEl.value=sp[2]+'/'+sp[1]+'/'+sp[0]; }
-    else sdEl.value = '';
+    sdEl.value = (hrMatch && hrMatch.date) || (empM && empM.date) || '';
   }
   // Format last day for display
-  if (ex.last_day) {
-    var lp = ex.last_day.split('-');
-    if (lp.length===3) document.getElementById('ex-lastday').value = lp[2]+'/'+lp[1]+'/'+lp[0];
-  }
+  document.getElementById('ex-lastday').value = ex.last_day || '';
   document.getElementById('exclModalTitle').textContent = '✏️ تعديل استبعاد';
   document.getElementById('exclModalBg').classList.add('show');
 }
@@ -2426,94 +2430,91 @@ function fmtExclDate(el) {
 }
 function lookupExclEmployee(val) {
   if (!val || val.length < 2) return;
-  var emp = employees.find(function(e){ return e.empId === val.trim(); });
+  // Search HR list (localStorage) first, then main employees
+  var hrList = JSON.parse(localStorage.getItem('hrEmployeeList')||'[]');
+  var hrEmp = hrList.find(function(e){ return e.emp_id === val.trim(); });
+  var mainEmp = employees.find(function(e){ return e.empId === val.trim(); });
+  var emp = hrEmp || mainEmp;
   if (emp) {
-    document.getElementById('ex-name').value = emp.name || '';
-    document.getElementById('ex-dept').value = emp.dept || '';
-    // Format start date as dd/mm/yyyy
-    if (emp.date) {
-      var parts = emp.date.split('-');
-      if (parts.length === 3) document.getElementById('ex-startdate').value = parts[2]+'/'+parts[1]+'/'+parts[0];
-    }
+    document.getElementById('ex-name').value = hrEmp ? (hrEmp.name||'') : (mainEmp.name||'');
+    document.getElementById('ex-dept').value = hrEmp ? (hrEmp.dept||'') : (mainEmp.dept||'');
+    var dateVal = hrEmp ? (hrEmp.date||'') : (mainEmp.date||'');
+    document.getElementById('ex-startdate').value = dateVal;
     showToast('✅ تم جلب بيانات الموظف');
   }
 }
 
 // Sync/update employees from Excel (upsert)
-async function syncEmployeesFromExcel(event) {
+function syncEmployeesFromExcel(event) {
   var file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
   showLoading(true);
   var reader = new FileReader();
-  reader.onload = async function(e2) {
+  reader.onload = function(e2) {
     try {
       var wb = XLSX.read(e2.target.result, {type:'array'});
       var ws = wb.Sheets[wb.SheetNames[0]];
       var rows = XLSX.utils.sheet_to_json(ws, {defval:''});
       if (!rows.length) { showLoading(false); showToast('الملف فارغ'); return; }
-      var added=0, updated=0, errors=0;
-      var total = rows.length;
-      // Show progress bar
+      var total = rows.length, saved = 0;
+      // Show progress bar in loading overlay
       var loadEl = document.getElementById('loadingOverlay');
       var progHtml = '<div id="syncProgress" style="margin-top:16px;text-align:center;">' +
         '<div style="font-size:13px;color:#fff;margin-bottom:8px;" id="syncProgressText">جاري التحديث... 0%</div>' +
         '<div style="background:rgba(255,255,255,0.2);border-radius:8px;height:10px;width:220px;margin:0 auto;">' +
-          '<div id="syncProgressBar" style="background:#34d399;height:10px;border-radius:8px;width:0%;transition:width 0.2s;"></div>' +
-        '</div>' +
-      '</div>';
+          '<div id="syncProgressBar" style="background:#34d399;height:10px;border-radius:8px;width:0%;transition:width 0.3s;"></div>' +
+        '</div></div>';
       if (loadEl) loadEl.innerHTML += progHtml;
-      for (var i=0; i<rows.length; i++) {
-        // Update progress
+      var hrList = [];
+      // Process in chunks to allow UI update
+      var i = 0;
+      function processChunk() {
+        var chunkEnd = Math.min(i + 20, total);
+        for (; i < chunkEnd; i++) {
+          var row = rows[i];
+          var empId = String(row['الرقم الوظيفي']||row['رقم الموظف']||'').trim();
+          var name  = String(row['الاسم']||row['الاسم بالعربية']||row['الاسم الرباعي']||row['اسم الموظف']||'').trim();
+          if (!empId || !name) continue;
+          var dateStr = '';
+          var dv = row['تاريخ المباشرة']||row['تاريخ بداية التوظيف']||row['تاريخ الالتحاق']||'';
+          if (dv) {
+            if (typeof dv === 'number') {
+              var d = new Date(Math.round((dv-25569)*86400*1000)); dateStr = d.toISOString().split('T')[0];
+            } else {
+              var pts = String(dv).match(/(\d{1,2})[\/-](\d{1,2})[\/-](\d{2,4})/);
+              if (pts) dateStr = (pts[3].length===2?'20'+pts[3]:pts[3])+'-'+pts[2].padStart(2,'0')+'-'+pts[1].padStart(2,'0');
+              else dateStr = String(dv).split('T')[0]||'';
+            }
+          }
+          hrList.push({
+            emp_id: empId, name: name,
+            dept: row['الإدارة']||row['الادارة']||row['DevisionName']||'',
+            date: dateStr
+          });
+          saved++;
+        }
         var pct = Math.round((i/total)*100);
         var pb = document.getElementById('syncProgressBar');
         var pt = document.getElementById('syncProgressText');
         if (pb) pb.style.width = pct+'%';
-        if (pt) pt.textContent = 'جاري التحديث... ' + pct + '% (' + (i+1) + ' من ' + total + ')';
-        var row = rows[i];
-        var empId = String(row['الرقم الوظيفي']||row['رقم الموظف']||'').trim();
-        var name  = String(row['الاسم']||row['الاسم بالعربية']||row['الاسم الرباعي']||row['اسم الموظف']||'').trim();
-        if (!empId || !name) continue;
-        // Parse date
-        var dateStr = '';
-        var dv = row['تاريخ المباشرة']||row['تاريخ بداية التوظيف']||row['تاريخ الالتحاق']||'';
-        if (dv) {
-          if (typeof dv === 'number') {
-            var d = new Date(Math.round((dv - 25569)*86400*1000)); dateStr = d.toISOString().split('T')[0];
-          } else {
-            var parts = String(dv).match(/(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{2,4})/);
-            if (parts) dateStr = (parts[3].length===2?'20'+parts[3]:parts[3])+'-'+parts[2].padStart(2,'0')+'-'+parts[1].padStart(2,'0');
-            else dateStr = String(dv).split('T')[0]||'';
-          }
+        if (pt) pt.textContent = 'جاري التحديث... ' + pct + '% (' + i + ' من ' + total + ')';
+        if (i < total) {
+          setTimeout(processChunk, 10);
+        } else {
+          // Save to localStorage only - does NOT touch Supabase employees table
+          try { localStorage.setItem('hrEmployeeList', JSON.stringify(hrList)); } catch(e){}
+          var pb2 = document.getElementById('syncProgressBar');
+          if (pb2) pb2.style.width = '100%';
+          var pt2 = document.getElementById('syncProgressText');
+          if (pt2) pt2.textContent = 'اكتمل ✅';
+          setTimeout(function(){
+            showLoading(false);
+            showToast('✅ تم تحميل قائمة الموظفين: ' + saved + ' موظف');
+          }, 500);
         }
-        var payload = {
-          emp_id: empId, name: name,
-          id_num: String(row['رقم الهوية']||''),
-          dept: row['الإدارة']||row['الادارة']||row['DevisionName']||'',
-          dept_section: row['القسم']||'',
-          project: row['المشروع']||'',
-          date: dateStr,
-          status: row['الحالة']||'active'
-        };
-        // Check if employee exists
-        var exists = employees.find(function(x){ return x.empId === empId; });
-        try {
-          if (exists) {
-            await fetch(EMP_API+'?emp_id=eq.'+encodeURIComponent(empId), {method:'PATCH', headers:H, body:JSON.stringify(payload)});
-            updated++;
-          } else {
-            await fetch(EMP_API, {method:'POST', headers:H, body:JSON.stringify(payload)});
-            added++;
-          }
-        } catch(err) { errors++; }
       }
-      var pb2 = document.getElementById('syncProgressBar');
-      if (pb2) pb2.style.width = '100%';
-      var pt2 = document.getElementById('syncProgressText');
-      if (pt2) pt2.textContent = 'اكتمل ✅';
-      await loadEmployees();
-      showLoading(false);
-      showToast('✅ تم: إضافة '+added+' | تحديث '+updated+(errors?' | أخطاء '+errors:''));
+      processChunk();
     } catch(err) {
       showLoading(false); showToast('❌ خطأ في قراءة الملف');
     }
@@ -2526,13 +2527,7 @@ function closeExclModal() { document.getElementById('exclModalBg').classList.rem
 async function saveExcl() {
   var empId   = document.getElementById('ex-empid').value.trim();
   var name    = document.getElementById('ex-name').value.trim();
-  var lastDayRaw = document.getElementById('ex-lastday').value.trim();
-  var lastDay = '';
-  if (lastDayRaw) {
-    var lp = lastDayRaw.match(/(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-    if (lp) lastDay = lp[3]+'-'+lp[2].padStart(2,'0')+'-'+lp[1].padStart(2,'0');
-    else lastDay = lastDayRaw;
-  }
+  var lastDay = document.getElementById('ex-lastday').value.trim();
   var reason  = document.getElementById('ex-reason').value;
   var notes = ''; var stage = 1;
 
