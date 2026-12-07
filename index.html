@@ -577,6 +577,7 @@ td.id-num{font-family:monospace;font-size:12px;}
         <option value="عدم تجديد العقد">عدم تجديد العقد</option>
         <option value="انهاء على الماده 80">انهاء على الماده 80</option>
         <option value="الوفاة">الوفاة</option>
+        <option value="عدم رغبة العميل">عدم رغبة العميل</option>
       </select>
       <button class="btn btn-outline btn-sm" onclick="exportExclExcel()">📥 سحب Excel</button>
       <button class="btn btn-outline btn-sm" onclick="downloadExclTemplate()">📄 قالب</button>
@@ -2355,7 +2356,9 @@ function renderExcl() {
     var delBtn = isAdm ? '<button class="icon-btn delete" onclick="deleteExcl('+e.id+')" title="حذف">&#128465;</button>' : '';
     // Lookup start date from employees array
     var empMatch = employees.find(function(x){ return x.empId === e.emp_id; });
-    var startDate = empMatch && empMatch.date ? empMatch.date.split('-').reverse().join('/') : '—';
+    var hrList = []; try { hrList = JSON.parse(localStorage.getItem('hrEmployeeList')||'[]'); } catch(e2){}
+    var hrMatch = hrList.find(function(x){ return x.emp_id === e.emp_id; });
+    var startDate = e.start_date ? e.start_date.split('-').reverse().join('/') : (hrMatch && hrMatch.date ? hrMatch.date.split('-').reverse().join('/') : (empMatch && empMatch.date ? empMatch.date.split('-').reverse().join('/') : '—'));
     return '<tr data-excl-id="'+e.id+'">' +
       '<td><input type="checkbox" class="cb excl-cb" data-id="'+e.id+'" onchange="toggleExclSelect('+e.id+',this)" onclick="event.stopPropagation()"/></td>' +
       '<td class="num">' + (start+i+1) + '</td>' +
@@ -2458,14 +2461,17 @@ function syncEmployeesFromExcel(event) {
       var rows = XLSX.utils.sheet_to_json(ws, {defval:''});
       if (!rows.length) { showLoading(false); showToast('الملف فارغ'); return; }
       var total = rows.length, saved = 0;
-      // Show progress bar in loading overlay
-      var loadEl = document.getElementById('loadingOverlay');
-      var progHtml = '<div id="syncProgress" style="margin-top:16px;text-align:center;">' +
-        '<div style="font-size:13px;color:#fff;margin-bottom:8px;" id="syncProgressText">جاري التحديث... 0%</div>' +
-        '<div style="background:rgba(255,255,255,0.2);border-radius:8px;height:10px;width:220px;margin:0 auto;">' +
-          '<div id="syncProgressBar" style="background:#34d399;height:10px;border-radius:8px;width:0%;transition:width 0.3s;"></div>' +
-        '</div></div>';
-      if (loadEl) loadEl.innerHTML += progHtml;
+      // Show progress bar as floating overlay
+      var existProg = document.getElementById('syncProgress');
+      if (existProg) existProg.remove();
+      var progDiv = document.createElement('div');
+      progDiv.id = 'syncProgress';
+      progDiv.style.cssText = 'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);background:rgba(0,0,0,0.85);border-radius:16px;padding:24px 32px;z-index:9999;text-align:center;min-width:280px;';
+      progDiv.innerHTML = '<div style="font-size:14px;color:#fff;margin-bottom:12px;" id="syncProgressText">جاري التحديث... 0% (0 من ' + total + ')</div>' +
+        '<div style="background:rgba(255,255,255,0.2);border-radius:8px;height:12px;width:240px;margin:0 auto;">' +
+          '<div id="syncProgressBar" style="background:#34d399;height:12px;border-radius:8px;width:0%;transition:width 0.2s;"></div>' +
+        '</div>';
+      document.body.appendChild(progDiv);
       var hrList = [];
       // Process in chunks to allow UI update
       var i = 0;
@@ -2507,11 +2513,13 @@ function syncEmployeesFromExcel(event) {
           var pb2 = document.getElementById('syncProgressBar');
           if (pb2) pb2.style.width = '100%';
           var pt2 = document.getElementById('syncProgressText');
-          if (pt2) pt2.textContent = 'اكتمل ✅';
+          if (pt2) pt2.textContent = 'اكتمل ✅ (' + saved + ' موظف)';
           setTimeout(function(){
+            var sp = document.getElementById('syncProgress');
+            if (sp) sp.remove();
             showLoading(false);
             showToast('✅ تم تحميل قائمة الموظفين: ' + saved + ' موظف');
-          }, 500);
+          }, 800);
         }
       }
       processChunk();
@@ -2540,7 +2548,8 @@ async function saveExcl() {
   var exDeptVal    = (document.getElementById('ex-dept')||{value:''}).value;
   var exSectionVal  = (document.getElementById('ex-section')||{value:''}).value;
   var now2 = new Date().toISOString();
-  var payload = {emp_id:empId, name:name, dept:exDeptVal, section:exSectionVal, last_day:lastDay, reason:reason, notes:notes, stage:stage, stage_updated_at:now2};
+  var startDate = document.getElementById('ex-startdate').value;
+  var payload = {emp_id:empId, name:name, dept:exDeptVal, section:exSectionVal, start_date:startDate||null, last_day:lastDay, reason:reason, notes:notes, stage:stage, stage_updated_at:now2};
   if (editingExclId) {
     await fetch(EXCL_API + '?id=eq.' + editingExclId, {method:'PATCH', headers:H, body:JSON.stringify(payload)});
     await logAction('تعديل استبعاد', 'تعديل استبعاد: ' + name);
@@ -2548,7 +2557,7 @@ async function saveExcl() {
   } else {
     // New record - init history with stage 1
     var initHistory = [{stage: stage, label: EXCL_STAGES[stage-1].label, started_at: now2, ended_at: null, days: null}];
-    var newPayload = {emp_id:empId, name:name, dept:exDeptVal, section:exSectionVal, last_day:lastDay, reason:reason, notes:notes, stage:stage, stage_updated_at:now2, stage_history:JSON.stringify(initHistory)};
+    var newPayload = {emp_id:empId, name:name, dept:exDeptVal, section:exSectionVal, start_date:startDate||null, last_day:lastDay, reason:reason, notes:notes, stage:stage, stage_updated_at:now2, stage_history:JSON.stringify(initHistory)};
     var saveR = await fetch(EXCL_API, {method:'POST', headers:H, body:JSON.stringify(newPayload)});
     if(!saveR.ok) {
       var errData = await saveR.json().catch(function(){return {};});
